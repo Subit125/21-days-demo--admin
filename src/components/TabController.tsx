@@ -13,6 +13,7 @@ import { getAllEntities, TABLES, upsertEntity } from "@/lib/azureDb";
 import { ApprovalsQueue } from "@/components/ApprovalsQueue";
 import { BatchAssignment } from "@/components/BatchAssignment";
 import { PhotoExport } from "@/components/PhotoExport";
+import { Rankings } from "@/components/Rankings";
 
 // --- MAIN CONTROLLER ---
 
@@ -21,6 +22,7 @@ const tabs = [
   { id: "approvals", label: "Approvals", icon: FileCheck2 },
   { id: "members", label: "Members", icon: UserCog },
   { id: "batch-assign", label: "Batch Assign", icon: UserPlus },
+  { id: "rankings", label: "Rankings", icon: Trophy },
   { id: "photos", label: "Photos", icon: Images },
 ];
 
@@ -70,6 +72,7 @@ export function TabController({ user }: TabControllerProps) {
         {activeTab === "members" && <MemberManagement />}
         {activeTab === "batch-assign" && <BatchAssignment />}
         {activeTab === "photos" && <PhotoExport />}
+        {activeTab === "rankings" && <Rankings />}
         {activeTab === "tasks" && <TaskManagement />}
         {activeTab === "analytics" && <AnalyticsDashboard />}
       </motion.div>
