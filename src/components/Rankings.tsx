@@ -99,7 +99,7 @@ export function Rankings() {
                         <div>
                             <h2 style={{ fontSize: "16px", fontWeight: 900, color: "#53372b", margin: 0 }}>Batch rankings</h2>
                             <p style={{ fontSize: "12px", color: "rgba(83,55,43,0.5)", margin: "4px 0 0" }}>
-                                The same order members see. More points ranks higher. On equal points: earlier average upload time, then earlier last upload, then earlier first upload. Fully equal members share a rank.
+                                The same order members see. More points ranks higher. On equal points: Overall uses more days in that day's top 3 first; then earlier average upload time, earlier last upload, earlier first upload. Fully equal members share a rank.
                             </p>
                         </div>
                     </div>
@@ -164,6 +164,7 @@ export function Rankings() {
                                     <th style={th}>Rank</th>
                                     <th style={th}>Client</th>
                                     <th style={{ ...th, textAlign: "right" }}>Points</th>
+                                    {timeframe === "overall" && <th style={th}>Top-3 days</th>}
                                     <th style={th}>Made up of</th>
                                     <th style={th}>Upload times (avg / last / first)</th>
                                     <th style={th}>Why this rank</th>
@@ -191,6 +192,12 @@ export function Rankings() {
                                                     <div style={{ fontSize: "11px", color: "rgba(83,55,43,0.5)" }}>{r.team}</div>
                                                 </td>
                                                 <td style={{ ...td, textAlign: "right", fontWeight: 900, fontSize: "15px" }}>{r.points}</td>
+                                                {timeframe === "overall" && (
+                                                    <td style={{ ...td, fontSize: "11px", color: "rgba(83,55,43,0.7)" }}>
+                                                        <div style={{ fontWeight: 900, fontSize: "14px", color: "#53372b" }}>{r.topDays ?? 0}</div>
+                                                        {r.topDayList.map(t => `D${t.day} #${t.rank}`).join(", ")}
+                                                    </td>
+                                                )}
                                                 <td style={{ ...td, fontSize: "11px", color: "rgba(83,55,43,0.7)", whiteSpace: "nowrap" }}>
                                                     Tasks {r.taskPoints} ({r.taskCount})<br />
                                                     Cards {r.cardPoints} ({r.cardCount})<br />
@@ -204,7 +211,7 @@ export function Rankings() {
                                             </tr>
                                             {isOpen && (
                                                 <tr>
-                                                    <td colSpan={6} style={{ padding: "0 12px 16px 40px" }}>
+                                                    <td colSpan={timeframe === "overall" ? 7 : 6} style={{ padding: "0 12px 16px 40px" }}>
                                                         {r.entries.length === 0 ? (
                                                             <p style={{ fontSize: "12px", color: "rgba(83,55,43,0.5)", margin: 0 }}>No points counted in this timeframe.</p>
                                                         ) : (

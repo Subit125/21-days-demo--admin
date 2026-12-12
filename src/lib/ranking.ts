@@ -5,6 +5,9 @@
  *
  * Rule, applied in order, each step only when everything before it is equal:
  *   1. more points
+ *   1b. OVERALL ranking only: more days finished in that day's top 3 ("top-3 days").
+ *       Each day is ranked by that day's points, then the steps below for that day.
+ *       Only members with points that day can place.
  *   2. earlier AVERAGE upload time of the point-earning uploads (tasks and cards)
  *   3. earlier LAST upload (finished first)
  *   4. earlier FIRST upload (started first)
@@ -39,6 +42,8 @@ export interface RankRow {
     lastAt: number | null;  // last upload
     firstAt: number | null; // first upload
     rank: number;           // shared when every step is equal
+    topDays: number | null; // overall only: days finished in that day's top 3
+    topDayList: { day: number; rank: number }[];
     entries: RankEntry[];
 }
 
@@ -51,8 +56,12 @@ const timeOf = (s: string | undefined) => {
 
 export const TIE_STEPS = ["avgAt", "lastAt", "firstAt"] as const;
 
-export const compareRows = (a: Pick<RankRow, "points" | "avgAt" | "lastAt" | "firstAt">, b: Pick<RankRow, "points" | "avgAt" | "lastAt" | "firstAt">) => {
+type Comparable = Pick<RankRow, "points" | "avgAt" | "lastAt" | "firstAt"> & { topDays?: number | null };
+
+export const compareRows = (a: Comparable, b: Comparable) => {
     if (b.points !== a.points) return b.points - a.points;
+    const ta = a.topDays ?? null, tb = b.topDays ?? null;
+    if (ta !== null && tb !== null && ta !== tb) return tb - ta;
     for (const k of TIE_STEPS) {
         const x = a[k], y = b[k];
         if (x === y) continue;
@@ -63,9 +72,10 @@ export const compareRows = (a: Pick<RankRow, "points" | "avgAt" | "lastAt" | "fi
     return 0;
 };
 
-/** Which step decided the order between two rows (0 = points, 1-3 = TIE_STEPS, -1 = fully equal). */
+/** Which step decided the order between two rows (0 = points, 1-3 = TIE_STEPS, 9 = top-3 days, -1 = fully equal). */
 const decidingStep = (a: RankRow, b: RankRow) => {
     if (a.points !== b.points) return 0;
+    if (a.topDays !== null && b.topDays !== null && a.topDays !== b.topDays) return 9;
     for (let i = 0; i < TIE_STEPS.length; i++) if (a[TIE_STEPS[i]] !== b[TIE_STEPS[i]]) return i + 1;
     return -1;
 };
@@ -106,6 +116,8 @@ export function buildRanking(opts: {
         lastAt: null,
         firstAt: null,
         rank: 0,
+        topDays: null,
+        topDayList: [],
         entries: [],
     }));
     const upload = new Map<string, { sum: number; count: number }>();
@@ -168,6 +180,19 @@ export function buildRanking(opts: {
         const u = upload.get(r.id);
         r.avgAt = u ? u.sum / u.count : null;
     });
+    if (timeframe === "overall") {
+        // Rank every day that has points, and count each member's top-3 finishes.
+        const days = [...new Set(rows.flatMap(r => r.entries.map(e => e.day)))].filter(d => Number.isFinite(d)).sort((x, y) => x - y);
+        rows.forEach(r => { r.topDays = 0; });
+        for (const d of days) {
+            const daily = buildRanking({ ...opts, timeframe: "day", period: d }).filter(r => r.points > 0);
+            for (const dr of daily) {
+                if (dr.rank > 3) break;
+                const row = byId.get(dr.id);
+                if (row) { row.topDays = (row.topDays || 0) + 1; row.topDayList.push({ day: d, rank: dr.rank }); }
+            }
+        }
+    }
     rows.sort(compareRows);
     rows.forEach((r, i) => { r.rank = i > 0 && compareRows(rows[i - 1], r) === 0 ? rows[i - 1].rank : i + 1; });
     return rows;
@@ -196,9 +221,13 @@ export function explainRank(rows: RankRow[], index: number): string {
     const tie = (higher: RankRow, lower: RankRow, meHigher: boolean) => {
         const other = meHigher ? lower : higher;
         const step = decidingStep(higher, lower);
-        if (step === -1) return `Same points, average, last and first upload as ${other.name}, so they share rank #${r.rank}.`;
+        if (step === 9) {
+            return `Tied with ${other.name} on ${pts(r.points)}. ${meHigher ? "Ranked higher" : "Ranked lower"} because ${higher.name} finished in the day's top 3 on more days (${higher.topDays} vs ${lower.topDays}).`;
+        }
+        if (step === -1) return `Same points${r.topDays !== null ? ", top-3 days" : ""}, average, last and first upload as ${other.name}, so they share rank #${r.rank}.`;
         const k = field[step - 1];
-        const lead = step === 1 ? `Tied with ${other.name} on ${pts(r.points)}.` : `Same points and same ${what.slice(1, step).join(" and same ")} as ${other.name}.`;
+        const sameTop = r.topDays !== null ? ` and the same top-3 days (${r.topDays})` : "";
+        const lead = step === 1 ? `Tied with ${other.name} on ${pts(r.points)}${sameTop}.` : `Same points${sameTop} and same ${what.slice(1, step).join(" and same ")} as ${other.name}.`;
         if (lower[k] === null) {
             return `${lead} ${meHigher ? "Ranked higher" : "Ranked lower"} because ${meHigher ? other.name : r.name} has no uploads counted.`;
         }
