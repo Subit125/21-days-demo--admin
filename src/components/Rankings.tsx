@@ -99,7 +99,7 @@ export function Rankings() {
                         <div>
                             <h2 style={{ fontSize: "16px", fontWeight: 900, color: "#53372b", margin: 0 }}>Batch rankings</h2>
                             <p style={{ fontSize: "12px", color: "rgba(83,55,43,0.5)", margin: "4px 0 0" }}>
-                                The same order members see. More points ranks higher; on equal points, whoever reached the total first ranks higher.
+                                The same order members see. More points ranks higher. On equal points: earlier average upload time, then earlier last upload, then earlier first upload. Fully equal members share a rank.
                             </p>
                         </div>
                     </div>
@@ -165,7 +165,7 @@ export function Rankings() {
                                     <th style={th}>Client</th>
                                     <th style={{ ...th, textAlign: "right" }}>Points</th>
                                     <th style={th}>Made up of</th>
-                                    <th style={th}>Last points earned</th>
+                                    <th style={th}>Upload times (avg / last / first)</th>
                                     <th style={th}>Why this rank</th>
                                 </tr>
                             </thead>
@@ -177,7 +177,7 @@ export function Rankings() {
                                             <tr onClick={() => setOpen(isOpen ? null : r.id)} style={{ cursor: "pointer", opacity: r.deactivated ? 0.6 : 1 }}>
                                                 <td style={{ ...td, fontWeight: 900, whiteSpace: "nowrap" }}>
                                                     {isOpen ? <ChevronDown size={12} style={{ display: "inline", marginRight: "4px" }} /> : <ChevronRight size={12} style={{ display: "inline", marginRight: "4px" }} />}
-                                                    #{i + 1}
+                                                    #{r.rank}
                                                 </td>
                                                 <td style={td}>
                                                     <div style={{ fontWeight: 800 }}>
@@ -196,7 +196,10 @@ export function Rankings() {
                                                     Cards {r.cardPoints} ({r.cardCount})<br />
                                                     Awards {r.awardPoints} ({r.awardCount})
                                                 </td>
-                                                <td style={{ ...td, whiteSpace: "nowrap", fontSize: "12px" }}>{formatTime(r.lastAt)}</td>
+                                                <td style={{ ...td, whiteSpace: "nowrap", fontSize: "12px", lineHeight: 1.6 }}>
+                                                    <strong title="The middle point of all this member's upload times. Earlier is better.">Avg {formatTime(r.avgAt)}</strong><br />
+                                                    <span style={{ color: "rgba(83,55,43,0.6)" }}>Last {formatTime(r.lastAt)}<br />First {formatTime(r.firstAt)}</span>
+                                                </td>
                                                 <td style={{ ...td, fontSize: "12px", lineHeight: 1.5, maxWidth: "340px" }}>{explainRank(rows, i)}</td>
                                             </tr>
                                             {isOpen && (

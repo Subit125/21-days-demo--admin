@@ -3,10 +3,15 @@
  * (Client dashboard/src/App.jsx: the home-screen leaderboard and the Board page), so
  * the admin sees the same order the members see.
  *
- * Rule: more points ranks higher. On equal points, whoever's last point-earning
- * entry is earlier ranks higher ("reached that total first"). A member with nothing
- * counted goes below anyone who has something. If neither has anything, or the
- * times are identical, they keep the default list order.
+ * Rule, applied in order, each step only when everything before it is equal:
+ *   1. more points
+ *   2. earlier AVERAGE upload time of the point-earning uploads (tasks and cards)
+ *   3. earlier LAST upload (finished first)
+ *   4. earlier FIRST upload (started first)
+ *   5. still equal: the same rank number (e.g. #4, #4, then #6)
+ * Upload time is when the member uploaded, never when the admin approved. Manual
+ * awards add points but have no upload time, so they never affect steps 2-4.
+ * Someone with points but no uploads goes below anyone in their tie who has uploads.
  */
 import { awardBelongsToBatch } from "@/lib/points";
 
@@ -30,7 +35,10 @@ export interface RankRow {
     taskPoints: number; taskCount: number;
     cardPoints: number; cardCount: number;
     awardPoints: number; awardCount: number;
-    lastAt: number | null;
+    avgAt: number | null;   // average upload time (ms)
+    lastAt: number | null;  // last upload
+    firstAt: number | null; // first upload
+    rank: number;           // shared when every step is equal
     entries: RankEntry[];
 }
 
@@ -41,12 +49,25 @@ const timeOf = (s: string | undefined) => {
     return Number.isNaN(t) ? null : t;
 };
 
-export const compareRows = (a: RankRow, b: RankRow) => {
+export const TIE_STEPS = ["avgAt", "lastAt", "firstAt"] as const;
+
+export const compareRows = (a: Pick<RankRow, "points" | "avgAt" | "lastAt" | "firstAt">, b: Pick<RankRow, "points" | "avgAt" | "lastAt" | "firstAt">) => {
     if (b.points !== a.points) return b.points - a.points;
-    if (a.lastAt === null && b.lastAt === null) return 0;
-    if (a.lastAt === null) return 1;
-    if (b.lastAt === null) return -1;
-    return a.lastAt - b.lastAt;
+    for (const k of TIE_STEPS) {
+        const x = a[k], y = b[k];
+        if (x === y) continue;
+        if (x === null) return 1;
+        if (y === null) return -1;
+        return x - y;
+    }
+    return 0;
+};
+
+/** Which step decided the order between two rows (0 = points, 1-3 = TIE_STEPS, -1 = fully equal). */
+const decidingStep = (a: RankRow, b: RankRow) => {
+    if (a.points !== b.points) return 0;
+    for (let i = 0; i < TIE_STEPS.length; i++) if (a[TIE_STEPS[i]] !== b[TIE_STEPS[i]]) return i + 1;
+    return -1;
 };
 
 export function buildRanking(opts: {
@@ -81,9 +102,13 @@ export function buildRanking(opts: {
         taskPoints: 0, taskCount: 0,
         cardPoints: 0, cardCount: 0,
         awardPoints: 0, awardCount: 0,
+        avgAt: null,
         lastAt: null,
+        firstAt: null,
+        rank: 0,
         entries: [],
     }));
+    const upload = new Map<string, { sum: number; count: number }>();
     const byId = new Map(rows.map(r => [r.id, r]));
 
     const add = (row: RankRow, e: RankEntry) => {
@@ -92,7 +117,12 @@ export function buildRanking(opts: {
         if (e.kind === "Task") { row.taskPoints += e.points; row.taskCount++; }
         else if (e.kind === "Card") { row.cardPoints += e.points; row.cardCount++; }
         else { row.awardPoints += e.points; row.awardCount++; }
-        if (e.at !== null && (row.lastAt === null || e.at > row.lastAt)) row.lastAt = e.at;
+        if (e.kind === "Award" || e.at === null) return;
+        const u = upload.get(row.id) || { sum: 0, count: 0 };
+        u.sum += e.at; u.count++;
+        upload.set(row.id, u);
+        if (row.lastAt === null || e.at > row.lastAt) row.lastAt = e.at;
+        if (row.firstAt === null || e.at < row.firstAt) row.firstAt = e.at;
     };
 
     for (const s of submissions || []) {
@@ -133,8 +163,14 @@ export function buildRanking(opts: {
         });
     }
 
-    rows.forEach(r => r.entries.sort((x, y) => (x.at ?? 0) - (y.at ?? 0)));
-    return rows.sort(compareRows);
+    rows.forEach(r => {
+        r.entries.sort((x, y) => (x.at ?? 0) - (y.at ?? 0));
+        const u = upload.get(r.id);
+        r.avgAt = u ? u.sum / u.count : null;
+    });
+    rows.sort(compareRows);
+    rows.forEach((r, i) => { r.rank = i > 0 && compareRows(rows[i - 1], r) === 0 ? rows[i - 1].rank : i + 1; });
+    return rows;
 }
 
 export const formatTime = (t: number | null) =>
@@ -144,34 +180,43 @@ export const formatTime = (t: number | null) =>
               day: "numeric", month: "short", hour: "numeric", minute: "2-digit", second: "2-digit",
           });
 
+/** A duration as "2 h 5 min", "7 min 25 s" or "0.4 s". */
+export const formatGap = (ms: number) => {
+    if (ms < 1000) return `${(ms / 1000).toFixed(1)} s`;
+    const s = Math.round(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    return h ? `${h} h ${m} min` : m ? `${m} min ${sec} s` : `${sec} s`;
+};
+
 /** Plain-language reason for the row at `index` sitting where it does. */
 export function explainRank(rows: RankRow[], index: number): string {
     const r = rows[index];
     const pts = (n: number) => `${n} pt${Math.abs(n) === 1 ? "" : "s"}`;
-    const tieText = (higher: RankRow, lower: RankRow, higherIsMe: boolean) => {
-        const other = higherIsMe ? lower : higher;
-        if (higher.lastAt === null && lower.lastAt === null || higher.lastAt === lower.lastAt) {
-            return `Tied with ${other.name} on ${pts(r.points)}${r.lastAt === null ? " and neither has earned anything yet" : " at the same moment"}, so the order between them is the default list order.`;
+    const what = ["", "average upload time", "last upload", "first upload"];
+    const field = TIE_STEPS;
+    const tie = (higher: RankRow, lower: RankRow, meHigher: boolean) => {
+        const other = meHigher ? lower : higher;
+        const step = decidingStep(higher, lower);
+        if (step === -1) return `Same points, average, last and first upload as ${other.name}, so they share rank #${r.rank}.`;
+        const k = field[step - 1];
+        const lead = step === 1 ? `Tied with ${other.name} on ${pts(r.points)}.` : `Same points and same ${what.slice(1, step).join(" and same ")} as ${other.name}.`;
+        if (lower[k] === null) {
+            return `${lead} ${meHigher ? "Ranked higher" : "Ranked lower"} because ${meHigher ? other.name : r.name} has no uploads counted.`;
         }
-        if (higherIsMe) {
-            return lower.lastAt === null
-                ? `Tied with ${other.name} on ${pts(r.points)}, but ranked higher because ${other.name} has nothing counted yet.`
-                : `Tied with ${other.name} on ${pts(r.points)}. Ranked higher because ${r.name} reached it first (${formatTime(higher.lastAt)} vs ${formatTime(lower.lastAt)}).`;
+        if (step === 1) {
+            return `${lead} ${meHigher ? "Ranked higher" : "Ranked lower"} because ${higher.name}'s uploads were on average ${formatGap((lower.avgAt as number) - (higher.avgAt as number))} earlier.`;
         }
-        return higher.lastAt !== null && lower.lastAt === null
-            ? `Tied with ${other.name} on ${pts(r.points)}, but ranked lower because nothing is counted for them yet.`
-            : `Tied with ${other.name} on ${pts(r.points)}. Ranked lower because ${other.name} reached it first (${formatTime(higher.lastAt)} vs ${formatTime(lower.lastAt)}).`;
+        return `${lead} ${meHigher ? "Ranked higher" : "Ranked lower"} because ${higher.name} has the earlier ${what[step]} (${formatTime(higher[k])} vs ${formatTime(lower[k])}).`;
     };
 
     if (index > 0) {
         const above = rows[index - 1];
-        if (above.points === r.points) return tieText(above, r, false);
+        if (above.points === r.points) return tie(above, r, false);
         const nothing = r.entries.length === 0 ? " Nothing counted for them yet." : "";
-        return `${pts(above.points - r.points)} behind #${index} ${above.name} (${r.points} vs ${above.points}).${nothing}`;
+        return `${pts(above.points - r.points)} behind ${above.name} (${r.points} vs ${above.points}).${nothing}`;
     }
     const below = rows[1];
     if (r.entries.length === 0 && r.points === 0) return "Top of the list, but nobody has points yet.";
     if (!below) return `Only member ranked, with ${pts(r.points)}.`;
-    if (below.points === r.points) return tieText(r, below, true);
-    return `Most points: ${pts(r.points - below.points)} ahead of #2 ${below.name} (${r.points} vs ${below.points}).`;
+    if (below.points === r.points) return tie(r, below, true);
+    return `Most points: ${pts(r.points - below.points)} ahead of ${below.name} (${r.points} vs ${below.points}).`;
 }
