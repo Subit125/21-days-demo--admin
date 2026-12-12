@@ -116,14 +116,49 @@ export default function BatchesPage() {
         fetchBatches();
     };
 
+    /**
+     * Disable signs every member of the batch out (same `force_logout_at` stamp as
+     * Members → Sign out). Their batch_id is kept, so the batch's rankings and history
+     * stay; on their next sign-in the client shows the waiting screen until they are
+     * moved to another batch (Batch Assign or Members → Transfer). Enable undoes it:
+     * members go straight back to this batch's dashboard.
+     */
     const toggleActive = async (batch: any) => {
         const rKey = batch.rowKey || batch.RowKey;
+        const disabling = batch.is_active !== false;
+        let members: any[] = [];
+        if (disabling) {
+            try {
+                const profiles = (await getAllEntities("Profiles")) as any[];
+                members = (profiles || []).filter((p: any) => p.batch_id === rKey);
+            } catch {
+                alert("Could not load this batch's members. Nothing was changed.");
+                return;
+            }
+            const ok = confirm(
+                `Disable "${batch.name || rKey}"?\n\n` +
+                `All ${members.length} member(s) will be signed out within a few seconds. ` +
+                `When they sign in again they will see the waiting screen until you assign them another batch.\n\n` +
+                `Their points, rankings and history in this batch are kept. You can Activate the batch again later.`
+            );
+            if (!ok) return;
+        }
         await upsertEntity("Flashcards", {
             ...batch,
             partitionKey: "CONFIG_BATCH",
             rowKey: rKey,
-            is_active: batch.is_active === false ? true : false
+            is_active: !disabling
         });
+        if (disabling && members.length) {
+            const stamp = new Date().toISOString();
+            const results = await Promise.allSettled(members.map((p: any) =>
+                upsertEntity("Profiles", { partitionKey: "Profile", rowKey: p.rowKey || p.RowKey, force_logout_at: stamp })
+            ));
+            const failed = results.filter(r => r.status === "rejected").length;
+            alert(failed
+                ? `Batch disabled. ${members.length - failed} member(s) will be signed out; ${failed} could not be signed out (they will still see the waiting screen next time they open the app).`
+                : `Batch disabled. ${members.length} member(s) will be signed out within a few seconds.`);
+        }
         fetchBatches();
     };
 

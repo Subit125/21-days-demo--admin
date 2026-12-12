@@ -12,6 +12,8 @@ export function BatchAssignment() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedUserIds, setSelectedUserIds] = useState<Set<string>>(new Set());
   const [recentlyAssigned, setRecentlyAssigned] = useState<Set<string>>(new Set());
+  // Members whose batch was disabled wait here too: userId -> that batch's name.
+  const [endedBatchOf, setEndedBatchOf] = useState<Record<string, string>>({});
 
   useEffect(() => {
     fetchData();
@@ -26,18 +28,30 @@ export function BatchAssignment() {
         getAllEntities(TABLES.FLASHCARDS),
       ]);
 
-      // 1. Filter Waiting Users (No batch assigned or explicitly in "waiting")
+      const configs = (allFlashcards || []).filter((e: any) => e.partitionKey === "CONFIG_BATCH" || e.PartitionKey === "CONFIG_BATCH");
+      // A disabled batch's members keep their batch_id (so its rankings and history stay),
+      // but the client shows them the waiting screen, so they belong in this list too.
+      const disabled = new Map<string, string>(
+        configs.filter((b: any) => b.is_active === false).map((b: any) => [b.rowKey || b.RowKey, b.name || b.rowKey || b.RowKey])
+      );
+
+      // 1. Filter Waiting Users (No batch assigned, explicitly in "waiting", or in a disabled batch)
       // Keep recently assigned users in the list for visual confirmation
+      const ended: Record<string, string> = {};
       const waiting = (allProfiles || []).filter((p: any) => {
+        const id = p.rowKey || p.RowKey || p.id;
         const isWaiting = !p.batch_id || p.batch_id === "" || p.batch_id === "waiting" || p.batch_id === "Independent" || p.team_name === "Independent";
-        return isWaiting || recentlyAssigned.has(p.rowKey || p.RowKey || p.id);
+        if (disabled.has(p.batch_id)) ended[id] = disabled.get(p.batch_id) as string;
+        return isWaiting || disabled.has(p.batch_id) || recentlyAssigned.has(id);
       });
+      setEndedBatchOf(ended);
       setWaitingUsers(waiting);
 
       // 2. Filter Active Unlocked Batches
       const batches = (allFlashcards || []).filter((e: any) => 
         (e.partitionKey === "CONFIG_BATCH" || e.PartitionKey === "CONFIG_BATCH") && 
-        e.is_locked !== true && e.is_locked !== "true"
+        e.is_locked !== true && e.is_locked !== "true" &&
+        e.is_active !== false // members of a disabled batch can't be sent into one
       );
       setActiveBatches(batches);
 
@@ -193,6 +207,10 @@ export function BatchAssignment() {
                      {recentlyAssigned.has(user.rowKey || user.RowKey || user.id) ? (
                         <span style={{ fontSize: '10px', fontWeight: '900', color: '#2d5a27', background: 'rgba(45, 90, 39, 0.1)', padding: '6px 12px', borderRadius: '8px', textTransform: 'uppercase', letterSpacing: '0.1em', display: 'flex', alignItems: 'center', gap: '4px' }}>
                            <CheckCircle2 size={10} /> Batch Assigned
+                        </span>
+                     ) : endedBatchOf[user.rowKey || user.RowKey || user.id] ? (
+                        <span style={{ fontSize: '10px', fontWeight: '900', color: '#9f4022', background: 'rgba(159, 64, 34, 0.08)', padding: '6px 12px', borderRadius: '8px', textTransform: 'uppercase' }}>
+                           Batch ended: {endedBatchOf[user.rowKey || user.RowKey || user.id]}
                         </span>
                      ) : (
                         <span style={{ fontSize: '10px', fontWeight: '900', color: '#c99d5d', background: 'rgba(201, 157, 93, 0.1)', padding: '6px 12px', borderRadius: '8px', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
